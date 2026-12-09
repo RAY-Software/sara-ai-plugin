@@ -7,7 +7,7 @@ description: Use when a med spa or aesthetic clinic wants to know whether treatm
 
 Answers: "Do people searching for my treatments find me, and do competitors show them better?"
 
-The tools return profile, reputation, competitor and website signals. They do not return the list of treatments on a profile or site. Be explicit about that limit and ask the user to paste their service list or profile description if they want a content review.
+The tools return profile, reputation, competitor and website signals. They do not return the list of treatments on a profile or site. Say so plainly. If the owner wants feedback on how their treatments are worded, they can share the public text of their treatment menu in the chat. Review that text in the conversation only and never pass it to any tool.
 
 ## Ground rules
 
@@ -15,13 +15,13 @@ The tools return profile, reputation, competitor and website signals. They do no
 - One business per request. Do not list businesses in bulk.
 - Always say "Data from Google Maps" when you present results.
 - Missed bookings are an ESTIMATE. Show the range (low, mid, high) and list the assumptions the tool returns. Never present a single number as fact.
+- If `missed_bookings` is null (`missed_bookings_reason` is `not_applicable`), the business does not take appointments: leave out the missed bookings part and do not call `estimate_missed_bookings`.
+- If the scan has no `weekly_monitor`, do not offer the informational link.
 - Stay neutral and factual. Do not mention plans, offers or anything commercial unless the user asks about next steps.
 
 ## Step 1: find the business
 
-Call `find_business` with `name` and `city`. Pick the candidate whose name and address match. If several look alike, ask the user which address is theirs. If a candidate has `supported: false`, read its `reason`:
-- Dental practices: reply "Dental practices aren't supported yet." and stop. Do not retry with another category.
-- Businesses without appointments (restaurants, retail): explain that this checkup is for appointment based businesses and stop.
+Call `find_business` with `name` and `city`. Pick the candidate whose name and address match. If several look alike, ask the user which address is theirs. Any local business in the United States can be scanned, including restaurants, stores and dental practices. If a candidate has `supported: false`, read its `reason`:
 - Outside the United States: explain that only US businesses are covered for now and stop.
 
 ## Step 2: scan and compare
@@ -32,7 +32,7 @@ Call `scan_business` (pass `vertical` as `med_spa` only if the user confirms it)
 
 1. Local visibility: rank for the search term and how it compares with nearby clinics.
 2. Profile completeness signals that affect treatment discovery: primary category, website link, photos, hours.
-3. If the user pasted their treatment list or profile text, check it: are the main treatments named in plain words, with one clear booking path? Suggest wording gaps. Do not claim results or outcomes for any treatment.
+3. If the owner shared their public treatment menu, review it here in the conversation: are the main treatments named in plain words, with one clear booking path? Suggest wording gaps. Do not claim results or outcomes for any treatment.
 4. Compare ratings and review volume with the leaders.
 5. Cite "Data from Google Maps".
 
@@ -45,7 +45,7 @@ Every tool returns `structuredContent` with `ok`. When `ok` is false read `struc
 - `temporarily_unavailable` or `upstream_error`: say the service is busy, offer to try again in a few minutes (see `retry_at` if present). One retry at most.
 - `rate_limited_subject`: the user reached their personal scan limit for now. Explain it and stop.
 - `scan_required`: call `scan_business` for the same `place_id` first, then repeat the call.
-- `unsupported_vertical`: dental or a business type without appointments. Explain, do not retry.
+- `not_applicable`: this part does not apply to the business (the missed bookings estimate for a business without appointments, or the informational link for a business it does not cover). Say so in one line, continue with the scan results and do not retry.
 - `unsupported_region`: the business is outside the US. Explain, do not retry.
 - `invalid_argument`: fix the input (for example a malformed `place_id`) using `find_business` and try once more.
 - `not_found`: the place does not exist. Ask the user to check the name and city and search again.
