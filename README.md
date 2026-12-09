@@ -1,8 +1,8 @@
-# Beauty & Wellness Biz Grader
+# Local Business Grader
 
-A checkup for appointment-based beauty and wellness businesses in the United States: hair salons, nail salons, lash and brow studios, waxing and laser hair removal, massage and spas, med spas, aesthetic clinics, cosmetic surgery practices and longevity clinics. Dental practices and businesses without appointments are not supported.
+A checkup for any local business in the United States on Google Maps: salons, spas, med spas, clinics, dentists, studios, gyms, restaurants, stores and other local businesses.
 
-You give the business name and city. The plugin looks up that single business on Google Maps and returns a score for its Google Business Profile, reputation, local competitors, website and online booking signals, plus an estimated range of missed bookings with the assumptions shown. The estimate is a planning figure, not a measurement.
+You give the business name and city. The plugin looks up that single business on Google Maps and returns a score for its Google Business Profile, reputation, local competitors, website, contact and online booking signals. For businesses that take appointments it also estimates a range of missed bookings with the assumptions shown. The estimate is a planning figure, not a measurement.
 
 ## What it connects to
 
@@ -18,7 +18,7 @@ One remote MCP server, `https://mcp.holasara.ai/mcp`, operated by BotBit Inc. It
 
 ## Skills
 
-Ten skills guide the checkup: missed bookings audit, Google profile checkup, review health and reply drafts, local competitor snapshot, online booking and website check, after hours coverage, med spa treatment visibility, cosmetic surgery consult funnel, new location scout and weekly monitor info.
+Eleven skills guide the checkup: local business checkup, missed bookings audit, Google profile checkup, review health and reply drafts, local competitor snapshot, online booking and website check, after hours coverage, med spa treatment visibility, cosmetic surgery consult funnel, new location scout and weekly monitor info.
 
 ## Data and privacy
 
@@ -26,4 +26,4 @@ The plugin uses only public information from Google Maps and the business websit
 
 ## Support
 
-Questions or requests: support@rayapp.io. Terms: https://holasara.ai/en/terms#plugin. More information: https://holasara.ai/en/chatgpt
+Questions or requests: hola@holasara.ai. Terms: https://holasara.ai/en/terms#plugin. More information: https://holasara.ai/en/chatgpt

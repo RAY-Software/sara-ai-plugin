@@ -1,22 +1,26 @@
 {
   "name": "salon-med-spa-checkup",
-  "displayName": "Beauty & Wellness Biz Grader",
-  "version": "0.1.4",
-  "description": "Checkup for salons, spas, med spas and aesthetic clinics: Google Business Profile gaps, reviews, local competitors, online booking signals and an estimated range of missed bookings, from public Google Maps data.",
+  "displayName": "Local Business Grader",
+  "version": "0.1.7",
+  "description": "Checkup for any local business in the United States: Google Business Profile gaps, reviews, local competitors and contact and booking signals, plus an estimated range of missed bookings for businesses that take appointments, from public Google Maps data.",
   "author": {
     "name": "BotBit Inc.",
-    "email": "support@rayapp.io",
+    "email": "hola@holasara.ai",
     "url": "https://holasara.ai/en/chatgpt"
   },
   "homepage": "https://holasara.ai/en/chatgpt",
   "keywords": [
+    "local business",
+    "Google Business Profile",
+    "reviews",
+    "local competitors",
+    "restaurant",
     "salon",
     "med spa",
-    "spa",
     "appointments",
-    "bookings",
-    "reviews",
-    "Google Business Profile"
+    "bookings"
   ],
-  "license": "UNLICENSED"
+  "supportUrl": "https://holasara.ai/en/chatgpt#support",
+  "privacyPolicyUrl": "https://holasara.ai/en/privacy#plugin",
+  "termsOfServiceUrl": "https://holasara.ai/en/terms#plugin"
 }
