@@ -1,0 +1,120 @@
+# Aviso de costo de CI: cuando un PR cambia cómo se comporta el pipeline, le avisa a Claudio
+# (cerebro-dev) para que estime si el cambio puede costar plata. NO bloquea nada: el check siempre
+# pasa. El diagnóstico de Claudio queda como comentario en el PR y en #claudio.
+#
+# Por qué existe: un paso de CI que llama un servicio pago (evals con Gemini, Vertex, OpenAI,
+# Anthropic, Places, cache remoto con egress) cuesta plata en CADA push o en cada cron. Pasó con el
+# eval de Gemini del scrapper (~USD 370 entre octubre y noviembre de 2026) y con el egress del turbo
+# cache. Ver la L10 del 08/12/2026 («Más de USD 900 en gasto sorpresa de servicios cloud»).
+#
+# Qué hace (barato: no hace checkout ni instala nada, solo lee la lista de archivos del PR por API):
+#   · Compara los archivos del PR con RUTAS (abajo). Para vigilar otra ruta, se agrega ahí.
+#   · Si coincide alguna, manda a Claudio un webhook firmado (mismo contrato que secret-scan:
+#     HMAC-SHA256 de "<timestamp>.<body>" con CLAUDIO_WEBHOOK_SECRET) con el PR, los archivos y las
+#     líneas agregadas que parecen pagas. Incluye una huella del diff de esas rutas: Claudio no
+#     re-diagnostica si un push nuevo no cambió nada del pipeline.
+#
+# Por qué pull_request_target: corre la versión de ESTE archivo que está en main (un PR no puede
+# apagar el aviso) y tiene acceso al secret. Es seguro porque no hace checkout ni ejecuta código del
+# PR: solo lee metadatos por API.
+name: Aviso de costo de CI
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-costo-aviso-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  aviso:
+    name: Aviso de costo de CI
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 3
+    steps:
+      - name: Avisar a Claudio si el PR toca el pipeline
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          CLAUDIO_WEBHOOK_URL: https://cerebro-dev.rayapp.io/hooks/ci-costo
+          CLAUDIO_WEBHOOK_SECRET: ${{ secrets.CLAUDIO_WEBHOOK_SECRET }}
+          # Rutas que definen el pipeline (estilo CODEOWNERS: «/» al principio = desde la raíz,
+          # «/» al final = carpeta, * y ** cruzan carpetas). Una por línea.
+          RUTAS: |
+            /.github/workflows/
+            /.github/actions/
+        with:
+          script: |
+            const crypto = require('crypto');
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+
+            const toRegex = p => {
+              const anchored = p.startsWith('/') || p.replace(/\/$/, '').includes('/');
+              let s = p.replace(/^\//, '');
+              if (s.endsWith('/')) s += '**';
+              const body = s.split(/\*+/).map(x => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*');
+              return new RegExp(`${anchored ? '^' : '(^|/)'}${body}(/.*)?$`);
+            };
+            const regexes = process.env.RUTAS.split('\n').map(l => l.trim()).filter(Boolean).map(toRegex);
+
+            const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: pr.number, per_page: 100 });
+            const tocados = files.filter(f => [f.filename, f.previous_filename].filter(Boolean).some(n => regexes.some(r => r.test(n))));
+            if (tocados.length === 0) {
+              core.info('El PR no toca el pipeline.');
+              return;
+            }
+
+            const costRe = /gemini|vertex|genai|openai|anthropic|claude|langfuse|places|maps|promptfoo|eval|TURBO_(TOKEN|TEAM|API)|remote[-_ ]?cache|secrets\.\w*(KEY|TOKEN|SECRET)|schedule:|cron:/i;
+            const senales = tocados.flatMap(f => (f.patch || '').split('\n')
+              .filter(l => l.startsWith('+') && !l.startsWith('+++') && !/^\+\s*(#|\/\/)/.test(l) && costRe.test(l))
+              .map(l => `${f.filename}: ${l.slice(1).trim()}`.slice(0, 300))).slice(0, 40);
+            const huella = crypto.createHash('sha256')
+              .update(tocados.map(f => `${f.filename}\n${f.status}\n${f.patch || f.sha}`).join('\n\0'))
+              .digest('hex');
+
+            core.summary.addHeading('Aviso de costo de CI', 2)
+              .addRaw('Este PR cambia cómo se comporta el pipeline. Claudio estima si puede costar plata y lo comenta en el PR.', true)
+              .addList(tocados.map(f => `<code>${f.filename}</code>`));
+            if (senales.length) core.summary.addRaw('Líneas agregadas para mirar:', true).addCodeBlock(senales.join('\n'));
+
+            const secret = process.env.CLAUDIO_WEBHOOK_SECRET;
+            if (!secret) {
+              core.warning('Falta CLAUDIO_WEBHOOK_SECRET: no se pudo avisar a Claudio.');
+              await core.summary.write();
+              return;
+            }
+            const payload = JSON.stringify({
+              repo: `${owner}/${repo}`,
+              pr: pr.number,
+              sha: pr.head.sha,
+              titulo: (pr.title || '').slice(0, 300),
+              autor: pr.user?.login || '',
+              url: pr.html_url,
+              archivos: tocados.map(f => f.filename).slice(0, 100),
+              senales,
+              huella,
+              run_url: `${process.env.GITHUB_SERVER_URL}/${owner}/${repo}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+            });
+            const ts = String(Math.floor(Date.now() / 1000));
+            const sig = crypto.createHmac('sha256', secret).update(`${ts}.${payload}`).digest('hex');
+            let status = 0;
+            try {
+              const r = await fetch(process.env.CLAUDIO_WEBHOOK_URL, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', 'x-timestamp': ts, 'x-signature-256': `sha256=${sig}` },
+                body: payload,
+                signal: AbortSignal.timeout(20000),
+              });
+              status = r.status;
+            } catch (e) {
+              core.warning(`No se pudo avisar a Claudio: ${e.message}`);
+            }
+            core.summary.addRaw(status === 202 ? 'Claudio recibió el aviso.' : `Claudio no tomó el aviso (HTTP ${status}).`, true);
+            await core.summary.write();
+            if (status !== 202) core.warning(`Claudio no tomó el aviso de costo de CI (HTTP ${status}).`);
