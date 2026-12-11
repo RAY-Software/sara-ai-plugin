@@ -10,3 +10,8 @@
 /.mcp.json           @francobray @uchami
 /.claude-plugin/     @francobray @uchami
 /.github/            @francobray @uchami
+
+# Guardián de pipeline (al final a propósito: gana la última línea que coincide). Los cambios de CI
+# necesitan la aprobación de Uri: un paso pago en CI cuesta plata en cada push. El check
+# «Guardián de CI» toma como «pipeline» las líneas cuyo ÚNICO dueño es @uchami.
+/.github/            @uchami

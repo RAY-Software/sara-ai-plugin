@@ -1,0 +1,128 @@
+# Guardián de CI: frena los PRs que cambian cómo se comporta el pipeline hasta que Uri los apruebe.
+#
+# Por qué existe: un paso de CI que llama un servicio pago (evals con Gemini, Vertex, OpenAI,
+# Anthropic, Places, cache remoto con egress) cuesta plata en CADA push o en cada cron. Pasó con
+# el eval de Gemini del scrapper (~USD 370 entre octubre y noviembre de 2026) y con el egress del
+# turbo cache. Ver la L10 del 08/12/2026 («Más de USD 900 en gasto sorpresa de servicios cloud»).
+#
+# Qué hace (barato: no hace checkout ni instala nada, solo lee la lista de archivos del PR por API):
+#   · Lee de la rama base las rutas de CODEOWNERS que son de @uchami. Es la única fuente de verdad
+#     de qué cuenta como «pipeline»: para proteger algo más, se agrega ahí.
+#   · Si el PR toca alguna de esas rutas, el check falla hasta que Uri le ponga la etiqueta
+#     `ci-aprobado-uri`. Cada push nuevo que toque esas rutas le saca la etiqueta: lo nuevo se
+#     vuelve a aprobar.
+#   · En el resumen marca las líneas agregadas que parecen pagas (modelos, API keys, cache remoto).
+#
+# Por qué pull_request_target: corre la versión de ESTE archivo que está en la rama base, así un PR
+# no puede desactivar el guardián editándolo. Es seguro porque no hace checkout ni ejecuta código
+# del PR: solo lee metadatos por API.
+#
+# La aprobación de código la exige el ruleset («Require review from Code Owners»). Este check cubre
+# lo que el ruleset no ve: el automerge (exige todos los checks en verde) y los agentes, que leen
+# el motivo en el check.
+name: Guardián de CI
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write # solo para sacar la etiqueta de aprobación cuando llega un push nuevo
+
+concurrency:
+  group: guardian-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  guardian:
+    name: Guardián de CI
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 3
+    steps:
+      - name: Revisar si el PR cambia el pipeline
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          APPROVER: uchami
+          LABEL: ci-aprobado-uri
+        with:
+          script: |
+            const { APPROVER, LABEL } = process.env;
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+            const base = pr.base.ref;
+
+            // 1) Rutas protegidas: las líneas de CODEOWNERS (rama base) cuyo ÚNICO dueño es @APPROVER
+            //    (las compartidas, tipo «* @otro @uchami», son revisión de producto, no pipeline).
+            //    Se pasan a regex donde * y ** cruzan «/»: más amplio que CODEOWNERS, nunca más estrecho.
+            let codeowners = '';
+            for (const path of ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS']) {
+              try {
+                const { data } = await github.rest.repos.getContent({ owner, repo, path, ref: base });
+                codeowners = Buffer.from(data.content, 'base64').toString('utf8');
+                break;
+              } catch (e) { if (e.status !== 404) throw e; }
+            }
+            const patterns = codeowners.split('\n')
+              .map(l => l.replace(/#.*/, '').trim())
+              .filter(l => { const o = l.split(/\s+/).slice(1); return o.length === 1 && o[0] === `@${APPROVER}`; })
+              .map(l => l.split(/\s+/)[0]);
+            // Piso fijo, por si alguien borra CODEOWNERS en la base.
+            patterns.push('/.github/workflows/', '/.github/actions/', '/.github/CODEOWNERS');
+            const toRegex = p => {
+              const anchored = p.startsWith('/') || p.replace(/\/$/, '').includes('/');
+              let s = p.replace(/^\//, '');
+              if (s.endsWith('/')) s += '**';
+              const body = s.split(/\*+/).map(x => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*');
+              return new RegExp(`${anchored ? '^' : '(^|/)'}${body}(/.*)?$`);
+            };
+            const regexes = patterns.map(toRegex);
+
+            // 2) Archivos del PR (en renombres se mira el nombre nuevo y el viejo).
+            const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: pr.number, per_page: 100 });
+            const names = files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean));
+            const hits = [...new Set(names.filter(n => regexes.some(r => r.test(n))))];
+
+            core.summary.addHeading('Guardián de CI', 2);
+            if (hits.length === 0) {
+              core.summary.addRaw('El PR no toca el pipeline. OK.');
+              await core.summary.write();
+              return;
+            }
+
+            // 3) Señales de costo en las líneas agregadas (informativo).
+            const costRe = /gemini|vertex|genai|openai|anthropic|claude|langfuse|places|maps|promptfoo|eval|TURBO_(TOKEN|TEAM|API)|remote[-_ ]?cache|secrets\.\w*(KEY|TOKEN|SECRET)|schedule:|cron:/i;
+            const signals = files.flatMap(f => (f.patch || '').split('\n')
+              .filter(l => l.startsWith('+') && !l.startsWith('+++') && costRe.test(l))
+              .map(l => `${f.filename}: ${l.slice(1).trim()}`)).slice(0, 40);
+
+            // 4) Un push nuevo invalida la aprobación anterior. En los demás eventos se relee la
+            //    etiqueta en vivo (el payload puede venir de antes de un cambio de etiqueta).
+            const { data: live } = await github.rest.issues.listLabelsOnIssue({ owner, repo, issue_number: pr.number });
+            let hasLabel = live.some(l => l.name === LABEL);
+            if (context.payload.action === 'synchronize' && hasLabel) {
+              await github.rest.issues.removeLabel({ owner, repo, issue_number: pr.number, name: LABEL }).catch(() => {});
+              hasLabel = false;
+              core.summary.addRaw(`Llegó un push nuevo que toca el pipeline: se sacó \`${LABEL}\`.`, true);
+            }
+
+            // 5) ¿La etiqueta la puso APPROVER? (el último evento «labeled» con esa etiqueta).
+            let approved = false;
+            if (hasLabel) {
+              const events = await github.paginate(github.rest.issues.listEvents, { owner, repo, issue_number: pr.number, per_page: 100 });
+              const last = events.filter(e => e.event === 'labeled' && e.label?.name === LABEL).pop();
+              approved = last?.actor?.login === APPROVER;
+            }
+
+            core.summary.addRaw('Este PR cambia cómo se comporta el pipeline:', true).addList(hits.map(h => `<code>${h}</code>`));
+            if (signals.length) {
+              core.summary.addRaw('Líneas agregadas que pueden costar plata (por push o por cron):', true).addCodeBlock(signals.join('\n'));
+            }
+            if (approved) {
+              core.summary.addRaw(`Aprobado por @${APPROVER} (etiqueta \`${LABEL}\`).`);
+              await core.summary.write();
+              return;
+            }
+            core.summary.addRaw(`**Bloqueado:** falta la aprobación de @${APPROVER} (etiqueta \`${LABEL}\`).`);
+            await core.summary.write();
+            core.setFailed(`Este PR toca el pipeline (${hits.join(', ')}). Necesita que @${APPROVER} lo revise y le ponga la etiqueta ${LABEL}. No lo saltees: un paso pago en CI cuesta plata en cada push.`);
