@@ -1,12 +1,4 @@
-# Dueños del repo. Con el ruleset de main, todo PR necesita la aprobación de un dueño
-# que no sea quien hizo el último push.
-#
-# Este repo es público y se instala como plugin de Claude: un cambio en .mcp.json
-# cambia a qué servidor MCP se conecta cada persona que lo tiene instalado.
+# Dueños del repo. La regla cubre todos los archivos: cada PR necesita la
+# aprobación de un dueño que no sea quien hizo el último push.
 
-*                    @francobray @uchami
-
-# Lo más sensible, explícito para que no se pierda si alguien agrega reglas arriba.
-/.mcp.json           @francobray @uchami
-/.claude-plugin/     @francobray @uchami
-/.github/            @francobray @uchami
+*    @francobray @uchami
